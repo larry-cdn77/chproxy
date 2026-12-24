@@ -917,6 +917,7 @@ caches:
     dir: /path/to/longterm/cachedir
     max_size: 107374182400
   max_payload_size: 107374182400
+  tmp_file_prefix: chproxyTmp
 - mode: file_system
   name: shortterm
   expire: 10s
