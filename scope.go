@@ -799,7 +799,10 @@ type cluster struct {
 var insecureHTTPClient = newInsecureHTTPClient()
 
 func newInsecureHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = defaultTransport.Clone()
+	}
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // nolint: gosec
 	return &http.Client{Transport: transport}
 }
