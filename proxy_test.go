@@ -1321,3 +1321,78 @@ func stopAllRequestsInFlight() {
 	}
 	atomic.StoreUint64(&shouldStop, 0)
 }
+
+func TestReverseProxy_InsecureSkipVerify(t *testing.T) {
+	// The TLS server uses a self-signed certificate,
+	// so it cannot be verified by the default transport.
+	tlsServer := httptest.NewTLSServer(handler)
+	defer tlsServer.Close()
+
+	newTLSProxy := func(t *testing.T, insecureSkipVerify bool) *reverseProxy {
+		t.Helper()
+		addr, err := url.Parse(tlsServer.URL)
+		if err != nil {
+			t.Fatalf("unexpected error: %s", err)
+		}
+		// goodCfg is not used, because other tests modify it.
+		cfg := &config.Config{
+			Clusters: []config.Cluster{{
+				Name:               "cluster",
+				Scheme:             "https",
+				InsecureSkipVerify: insecureSkipVerify,
+				Replicas:           []config.Replica{{Nodes: []string{addr.Host}}},
+				ClusterUsers:       []config.ClusterUser{{Name: "web"}},
+			}},
+			Users: []config.User{{
+				Name:      defaultUsername,
+				ToCluster: "cluster",
+				ToUser:    "web",
+			}},
+		}
+		proxy, err := newConfiguredProxy(cfg)
+		if err != nil {
+			t.Fatalf("unexpected error: %s", err)
+		}
+		return proxy
+	}
+
+	t.Run("certificate verification enabled", func(t *testing.T) {
+		proxy := newTLSProxy(t, false)
+		resp := makeRequest(proxy)
+		b := bbToString(t, resp.Body)
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("unexpected status code: %d; expected: %d; body: %q", resp.StatusCode, http.StatusBadGateway, b)
+		}
+	})
+
+	t.Run("certificate verification skipped", func(t *testing.T) {
+		proxy := newTLSProxy(t, true)
+		resp := makeRequest(proxy)
+		b := bbToString(t, resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("unexpected status code: %d; expected: %d; body: %q", resp.StatusCode, http.StatusOK, b)
+		}
+		if !strings.Contains(b, okResponse) {
+			t.Fatalf("unexpected response body: %q; expected to contain: %q", b, okResponse)
+		}
+	})
+
+	t.Run("kill query with certificate verification skipped", func(t *testing.T) {
+		proxy := newTLSProxy(t, true)
+		proxy.users[defaultUsername].maxExecutionTime = time.Millisecond * 5
+		resp := makeHeavyRequest(proxy, time.Millisecond*40)
+		b := bbToString(t, resp.Body)
+		id := extractID(scopeIDRe, b)
+		if len(id) == 0 {
+			t.Fatalf("expected Id to be extracted from %q", b)
+		}
+		var killed bool
+		for i := 0; i < 40 && !killed; i++ {
+			time.Sleep(time.Millisecond * 5)
+			killed, _ = registry.get(id)
+		}
+		if !killed {
+			t.Fatalf("query expected to be killed; response: %s", b)
+		}
+	})
+}

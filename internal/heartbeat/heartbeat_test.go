@@ -122,3 +122,16 @@ func TestNewHeartBeat(t *testing.T) {
 		})
 	}
 }
+
+func TestIsHealthy_HTTPClient(t *testing.T) {
+	// The TLS server uses a self-signed certificate,
+	// so it cannot be verified by http.DefaultClient.
+	tlsServer := httptest.NewTLSServer(hbHandler)
+	defer tlsServer.Close()
+
+	hb := NewHeartbeat(heartBeatDefaultCfg)
+	assert.Error(t, hb.IsHealthy(context.TODO(), tlsServer.URL))
+
+	hb = NewHeartbeat(heartBeatDefaultCfg, WithHTTPClient(tlsServer.Client()))
+	assert.NoError(t, hb.IsHealthy(context.TODO(), tlsServer.URL))
+}

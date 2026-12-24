@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -333,7 +334,7 @@ func (s *scope) killQuery() error {
 	}
 	req.SetBasicAuth(userName, s.cluster.killQueryUserPassword)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.cluster.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("error while executing clickhouse query %q at %q: %w", query, addr, err)
 	}
@@ -783,6 +784,24 @@ type cluster struct {
 	heartBeat heartbeat.HeartBeat
 
 	retryNumber int
+
+	// insecureSkipVerify disables verification of TLS certificates
+	// presented by the cluster nodes.
+	insecureSkipVerify bool
+
+	// httpClient is used for auxiliary requests to cluster nodes
+	// such as killing timed out queries and heartbeats.
+	httpClient *http.Client
+}
+
+// insecureHTTPClient is shared by all clusters with insecure_skip_verify enabled,
+// so connections are reused across config reloads.
+var insecureHTTPClient = newInsecureHTTPClient()
+
+func newInsecureHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // nolint: gosec
+	return &http.Client{Transport: transport}
 }
 
 func newCluster(c config.Cluster) (*cluster, error) {
@@ -794,7 +813,15 @@ func newCluster(c config.Cluster) (*cluster, error) {
 		clusterUsers[cu.Name] = newClusterUser(cu)
 	}
 
-	heartBeat := heartbeat.NewHeartbeat(c.HeartBeat, heartbeat.WithDefaultUser(c.ClusterUsers[0].Name, c.ClusterUsers[0].Password))
+	httpClient := http.DefaultClient
+	if c.InsecureSkipVerify {
+		httpClient = insecureHTTPClient
+	}
+
+	heartBeat := heartbeat.NewHeartbeat(c.HeartBeat,
+		heartbeat.WithDefaultUser(c.ClusterUsers[0].Name, c.ClusterUsers[0].Password),
+		heartbeat.WithHTTPClient(httpClient),
+	)
 
 	newC := &cluster{
 		name:                  c.Name,
@@ -803,6 +830,8 @@ func newCluster(c config.Cluster) (*cluster, error) {
 		killQueryUserPassword: c.KillQueryUser.Password,
 		heartBeat:             heartBeat,
 		retryNumber:           c.RetryNumber,
+		insecureSkipVerify:    c.InsecureSkipVerify,
+		httpClient:            httpClient,
 	}
 
 	replicas, err := newReplicas(c.Replicas, c.Nodes, c.Scheme, newC)

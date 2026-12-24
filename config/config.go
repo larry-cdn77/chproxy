@@ -548,6 +548,12 @@ type Cluster struct {
 	// default value is `http`
 	Scheme string `yaml:"scheme,omitempty"`
 
+	// InsecureSkipVerify disables verification of the TLS certificates
+	// presented by the cluster nodes. Applicable only with `https` scheme.
+	// Use only when nodes have self-signed certificates and the network
+	// between chproxy and ClickHouse is trusted.
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify,omitempty"`
+
 	// Nodes contains cluster nodes.
 	//
 	// Either Nodes or Replicas must be set, but not both.
@@ -601,6 +607,10 @@ func (c *Cluster) validate() error {
 
 	if c.Scheme != "http" && c.Scheme != "https" {
 		return fmt.Errorf("`cluster.scheme` must be `http` or `https`, got %q instead for %q", c.Scheme, c.Name)
+	}
+
+	if c.InsecureSkipVerify && c.Scheme != "https" {
+		return fmt.Errorf("`cluster.insecure_skip_verify` requires `cluster.scheme` to be `https` for %q", c.Name)
 	}
 
 	if c.HeartBeat.Interval == 0 && c.HeartBeat.Timeout == 0 && c.HeartBeat.Response == "" {

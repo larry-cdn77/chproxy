@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,9 @@ const failedTransactionPrefix = "[concurrent query failed]"
 
 type reverseProxy struct {
 	rp *httputil.ReverseProxy
+	// rpInsecure is used for clusters with insecure_skip_verify enabled.
+	// It skips verification of TLS certificates presented by the backend.
+	rpInsecure *httputil.ReverseProxy
 
 	// configLock serializes access to applyConfig.
 	// It protects reload* fields.
@@ -67,19 +71,27 @@ func newReverseProxy(cfgCp *config.ConnectionPool) *reverseProxy {
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 
-	return &reverseProxy{
-		rp: &httputil.ReverseProxy{
-			Director:  func(*http.Request) {},
-			Transport: transport,
+	insecureTransport := transport.Clone()
+	insecureTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // nolint: gosec
 
-			// Suppress error logging in ReverseProxy, since all the errors
-			// are handled and logged in the code below.
-			ErrorLog: log.NilLogger,
-		},
+	return &reverseProxy{
+		rp:                  newHTTPReverseProxy(transport),
+		rpInsecure:          newHTTPReverseProxy(insecureTransport),
 		reloadSignal:        make(chan struct{}),
 		reloadWG:            sync.WaitGroup{},
 		maxIdleConns:        cfgCp.MaxIdleConnsPerHost,
 		maxIdleConnsPerHost: cfgCp.MaxIdleConnsPerHost,
+	}
+}
+
+func newHTTPReverseProxy(transport http.RoundTripper) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Director:  func(*http.Request) {},
+		Transport: transport,
+
+		// Suppress error logging in ReverseProxy, since all the errors
+		// are handled and logged in the code below.
+		ErrorLog: log.NilLogger,
 	}
 }
 
@@ -308,7 +320,12 @@ func (rp *reverseProxy) proxyRequest(s *scope, rw ResponseWriterWithCode, srw *s
 
 	startTime := time.Now()
 
-	executeDuration, err := executeWithRetry(ctx, s, s.cluster.retryNumber, rp.rp.ServeHTTP, rw, srw, req, func(duration float64) {
+	backendProxy := rp.rp
+	if s.cluster.insecureSkipVerify {
+		backendProxy = rp.rpInsecure
+	}
+
+	executeDuration, err := executeWithRetry(ctx, s, s.cluster.retryNumber, backendProxy.ServeHTTP, rw, srw, req, func(duration float64) {
 		proxiedResponseDuration.With(s.labels).Observe(duration)
 	}, func(labels prometheus.Labels) { retryRequest.With(labels).Inc() })
 

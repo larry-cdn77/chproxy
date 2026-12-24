@@ -127,8 +127,9 @@ var fullConfig = Config{
 			},
 		},
 		{
-			Name:   "second cluster",
-			Scheme: "https",
+			Name:               "second cluster",
+			Scheme:             "https",
+			InsecureSkipVerify: true,
 			Replicas: []Replica{
 				{
 					Name:  "replica1",
@@ -395,6 +396,11 @@ func TestBadConfig(t *testing.T) {
 			"wrong scheme",
 			"testdata/bad.wrong_scheme.yml",
 			"`cluster.scheme` must be `http` or `https`, got \"tcp\" instead for \"second cluster\"",
+		},
+		{
+			"insecure skip verify without https",
+			"testdata/bad.insecure_skip_verify_http.yml",
+			"`cluster.insecure_skip_verify` requires `cluster.scheme` to be `https` for \"second cluster\"",
 		},
 		{
 			"empty https",
@@ -817,6 +823,7 @@ clusters:
   retry_number: 1
 - name: second cluster
   scheme: https
+  insecure_skip_verify: true
   replicas:
   - name: replica1
     nodes:
